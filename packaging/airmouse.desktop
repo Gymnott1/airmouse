@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=AirMouse
+GenericName=Hand gesture mouse
+Comment=Control the mouse pointer with your hands using the webcam
+Exec=@BIN@ --settings
+Icon=input-mouse
+Terminal=false
+Categories=Utility;Accessibility;Settings;
+Keywords=mouse;gesture;hand;camera;accessibility;
+Actions=Toggle;Calibrate;Quit;
+
+[Desktop Action Toggle]
+Name=Pause / resume
+Exec=@BIN@ --toggle
+
+[Desktop Action Calibrate]
+Name=Calibrate
+Exec=@BIN@ --calibrate
+
+[Desktop Action Quit]
+Name=Quit AirMouse
+Exec=@BIN@ --quit

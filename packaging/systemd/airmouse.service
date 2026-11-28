@@ -1,0 +1,17 @@
+# Reference copy. `airmouse --install-service` writes this to
+# ~/.config/systemd/user/airmouse.service with the real binary path.
+[Unit]
+Description=AirMouse gesture controller
+After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/airmouse
+Restart=on-failure
+RestartSec=3
+Environment=RUST_LOG=airmouse=info
+
+[Install]
+WantedBy=default.target

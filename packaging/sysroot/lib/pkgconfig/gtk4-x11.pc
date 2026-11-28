@@ -1,0 +1,5 @@
+Name: GTK X11
+Description: GTK runtime shim (no -dev package installed)
+Version: 4.14.5
+Libs: -L/home/gymnott/Documents/scripts/iclick/airmouse/packaging/sysroot/lib -lgtk-4
+Cflags:
