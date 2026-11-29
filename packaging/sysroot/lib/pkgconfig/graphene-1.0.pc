@@ -1,5 +1,0 @@
-Name: Graphene
-Description: graphene runtime shim
-Version: 1.10.8
-Libs: -L/home/gymnott/Documents/scripts/iclick/airmouse/packaging/sysroot/lib -lgraphene-1.0
-Cflags:

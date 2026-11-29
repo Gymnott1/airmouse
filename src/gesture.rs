@@ -136,6 +136,10 @@ pub struct GestureEngine {
     pub fingers: u8,
     /// Last time the thumb was clearly out while pointing ("cocked" for a press).
     thumb_cocked_at: Option<Instant>,
+    /// Thumb-press ratio on the previous frame (to see whether the thumb is moving in).
+    prev_press: f32,
+    /// When a finger other than the index last went up or down.
+    shape_changed_at: Option<Instant>,
 }
 
 impl Default for GestureEngine {
@@ -147,6 +151,8 @@ impl Default for GestureEngine {
             ratios: Ratios::default(),
             fingers: 0,
             thumb_cocked_at: None,
+            prev_press: f32::MAX,
+            shape_changed_at: None,
         }
     }
 }
@@ -175,11 +181,24 @@ impl GestureEngine {
             return matches!(self.phase, Phase::Pressed { since, .. } if since.elapsed() < Duration::from_millis(250));
         }
         let m = self.ratios.pinch.iter().cloned().fold(f32::MAX, f32::min);
+        let r = &self.ratios;
+        // The thumb is on its way in for a gun-trigger press.
+        let thumb_closing = self.fingers & INDEX != 0
+            && self.thumb_cocked_at.is_some_and(|t0| t0.elapsed() < Duration::from_millis(900))
+            && r.press < g.press_release * 1.15
+            && r.press < self.prev_press - 0.006;
         match self.phase {
             Phase::Candidate { trigger, .. } | Phase::Pressed { trigger, .. } => trigger.is_pinch() || trigger == Trigger::ThumbPress,
             Phase::Cooldown { .. } => true,
-            Phase::Idle => m < g.pinch_start * 1.3 && m < self.prev_min - 0.008,
+            Phase::Idle => (m < g.pinch_start * 1.3 && m < self.prev_min - 0.008) || thumb_closing,
         }
+    }
+
+    /// The hand is changing shape (a finger other than the index just went up
+    /// or down). Hand shape changes shift the whole hand a little, so the
+    /// cursor waits for it to settle.
+    pub fn settling(&self, now: Instant) -> bool {
+        self.shape_changed_at.is_some_and(|t| now - t < Duration::from_millis(180))
     }
 
     /// End everything (tracking lost, pause). Returns HoldEnd for a running continuous action.
@@ -241,8 +260,13 @@ impl GestureEngine {
 
     pub fn update(&mut self, world: &[[f32; 3]; 21], map: &HandMapping, g: &Gestures, now: Instant) -> Vec<GestureEvent> {
         self.prev_min = self.ratios.pinch.iter().cloned().fold(f32::MAX, f32::min);
+        self.prev_press = self.ratios.press;
         self.ratios = compute_ratios(world);
+        let before = self.fingers;
         self.fingers = update_fingers(self.fingers, &self.ratios);
+        if (before ^ self.fingers) & !INDEX != 0 {
+            self.shape_changed_at = Some(now);
+        }
         if self.fingers & INDEX != 0 && self.ratios.press > g.press_release {
             self.thumb_cocked_at = Some(now);
         }

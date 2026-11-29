@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub const CONFIG_VERSION: u32 = 3;
+pub const CONFIG_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -334,9 +334,12 @@ pub enum PointerMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Anchor {
+    /// Centre of the palm (wrist and knuckles): steadiest. Finger movements,
+    /// such as pressing the thumb or pinching, do not move the cursor (default).
+    Palm,
     /// Index fingertip: most direct, but the tip moves when you pinch.
     Fingertip,
-    /// Mostly the index knuckle with some fingertip: steady while pinching (default).
+    /// Mostly the index knuckle with some fingertip.
     Blend,
     /// Index knuckle only: steadiest; move the whole hand to point.
     Knuckle,
@@ -348,7 +351,7 @@ impl Anchor {
         match self {
             Anchor::Fingertip => 1.0,
             Anchor::Blend => 0.35,
-            Anchor::Knuckle => 0.0,
+            Anchor::Knuckle | Anchor::Palm => 0.0,
         }
     }
 }
@@ -415,6 +418,9 @@ pub struct Pointer {
     pub click_rewind_ms: u32,
     /// Hold the cursor still while a pinch closes / is held, so clicks land where you aimed.
     pub pinch_damping: bool,
+    /// Hold-still lock: once the hand rests, the cursor stays put until the hand
+    /// moves more than this fraction of the camera width (0 = off).
+    pub steady_radius: f32,
     /// Pointer interpolation time constant (ms) between camera frames.
     pub interpolation_ms: u32,
 }
@@ -425,7 +431,7 @@ impl Default for Pointer {
             sensitivity: 1.0,
             mode: PointerMode::Relative,
             require_index: true,
-            anchor: Anchor::Blend,
+            anchor: Anchor::Palm,
             filter: FilterKind::OneEuro,
             smoothing: 0.5,
             one_euro_beta: 0.02,
@@ -437,8 +443,9 @@ impl Default for Pointer {
             palm_facing: 0.5,
             ownership: Ownership::MostRecentlyActive,
             region: Region::default(),
-            click_rewind_ms: 120,
+            click_rewind_ms: 200,
             pinch_damping: true,
+            steady_radius: 0.007,
             interpolation_ms: 20,
         }
     }
@@ -745,6 +752,16 @@ impl Config {
                 }
             }
         }
+        // v3 -> v4: steadier cursor (palm anchor, hold-still lock, longer rewind).
+        if self.config_version < 4 {
+            let p = &mut self.pointer;
+            if p.anchor == Anchor::Blend {
+                p.anchor = Anchor::Palm;
+            }
+            if p.click_rewind_ms == 120 {
+                p.click_rewind_ms = 200;
+            }
+        }
         self.config_version = CONFIG_VERSION;
         // Make sure every trigger exists in both mappings.
         for side in [Side::Left, Side::Right] {
@@ -765,6 +782,7 @@ impl Config {
         let p = &mut self.pointer;
         p.sensitivity = p.sensitivity.clamp(0.2, 5.0);
         p.smoothing = p.smoothing.clamp(0.0, 1.0);
+        p.steady_radius = p.steady_radius.clamp(0.0, 0.05);
         let r = &mut p.region;
         r.x0 = r.x0.clamp(0.0, 0.95);
         r.y0 = r.y0.clamp(0.0, 0.95);

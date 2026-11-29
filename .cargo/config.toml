@@ -1,4 +1,0 @@
-# GTK4 runtime is installed but libgtk-4-dev is not; these shims let gtk4-rs link
-# against the runtime .so. If you install libgtk-4-dev you can delete this [env].
-[env]
-PKG_CONFIG_PATH = { value = "packaging/sysroot/lib/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig", relative = true }

@@ -1,1 +1,7 @@
 /target
+# Downloaded by scripts/fetch-deps.py
+/models/*.onnx
+/third_party/
+# Local build shims for machines without libgtk-4-dev (contain local paths)
+/.cargo/config.toml
+/packaging/sysroot/

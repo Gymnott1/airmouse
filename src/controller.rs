@@ -4,7 +4,7 @@
 //! active-region mapping + smoothing, click stabilisation, drag/scroll
 //! lifecycle, and the safety rules (never leave a button held).
 
-use crate::config::{Action, Config, Ownership, PointerMode, Side, Trigger};
+use crate::config::{Action, Anchor, Config, Ownership, PointerMode, Side, Trigger};
 use crate::filter::Filter2;
 use crate::gesture::{GestureEngine, GestureEvent};
 use crate::input::{InputCmd, InputHandle, MouseButton};
@@ -45,6 +45,52 @@ impl HandCtl {
     }
 }
 
+/// Hold-still lock. Once the hand has rested for a moment, the cursor stays
+/// exactly where it is until the hand clearly moves away, so tremor and camera
+/// noise never shake it while you aim or click.
+#[derive(Default)]
+struct Steady {
+    lock: Option<(f32, f32)>,
+    slow_since: Option<Instant>,
+    last: Option<(f32, f32)>,
+}
+
+impl Steady {
+    fn reset(&mut self) {
+        *self = Steady::default();
+    }
+    /// `p` is the filtered pointer position; `radius` is in the same units.
+    /// Returns true while the cursor should be held still.
+    fn hold(&mut self, p: (f32, f32), radius: f32, dt: f32, now: Instant) -> bool {
+        if radius <= 0.0 {
+            self.reset();
+            return false;
+        }
+        let dist = |a: (f32, f32), b: (f32, f32)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+        let speed = self.last.map(|l| dist(p, l) / dt).unwrap_or(f32::MAX);
+        self.last = Some(p);
+        if let Some(c) = self.lock {
+            if dist(p, c) > radius {
+                self.lock = None;
+                self.slow_since = None;
+                return false;
+            }
+            return true;
+        }
+        // Slow enough to be "resting" (radius per 0.25 s) for a short while.
+        if speed < radius * 4.0 {
+            let since = *self.slow_since.get_or_insert(now);
+            if now - since >= Duration::from_millis(100) {
+                self.lock = Some(p);
+                return true;
+            }
+        } else {
+            self.slow_since = None;
+        }
+        false
+    }
+}
+
 struct ScrollState {
     track: u64,
     action: Action,
@@ -72,6 +118,7 @@ pub struct Controller {
     /// jumping after a pinch freeze or a hand-off. Decays to zero.
     offset: (f32, f32),
     frozen_since: Option<Instant>,
+    steady: Steady,
     /// Learned: +1 palms face the camera, -1 backs of hands do.
     palm_facing: f32,
     /// Two hands whose labels contradict their positions since this time.
@@ -89,8 +136,14 @@ fn norm(t: &Track, i: usize, w: f32, h: f32) -> [f32; 2] {
     [t.landmarks.image[i][0] / w, t.landmarks.image[i][1] / h]
 }
 
-/// The point that drives the cursor: a blend of index knuckle and fingertip.
-fn anchor(t: &Track, w: f32, h: f32, tip_weight: f32) -> [f32; 2] {
+/// The point that drives the cursor.
+fn anchor(t: &Track, w: f32, h: f32, kind: Anchor) -> [f32; 2] {
+    if kind == Anchor::Palm {
+        // Rigid points only (wrist + four knuckles): averaging them cancels much
+        // of the per-landmark noise, and finger movements barely shift them.
+        return palm_centre(t, w, h);
+    }
+    let tip_weight = kind.tip_weight();
     let tip = norm(t, 8, w, h);
     let knuckle = norm(t, 5, w, h);
     [
@@ -134,6 +187,7 @@ impl Controller {
             idle_sent: false,
             offset: (0.0, 0.0),
             frozen_since: None,
+            steady: Steady::default(),
             palm_facing: cfg.pointer.palm_facing.clamp(-1.0, 1.0),
             crossed_since: None,
         }
@@ -153,6 +207,7 @@ impl Controller {
         self.rel_prev = None;
         self.offset = (0.0, 0.0);
         self.frozen_since = None;
+        self.steady.reset();
         self.input.send(InputCmd::ReleaseAll);
         self.input.send(InputCmd::Idle);
         self.idle_sent = true;
@@ -270,7 +325,7 @@ impl Controller {
         }
         let dt = self.last_t.map(|t| (now - t).as_secs_f32()).unwrap_or(1.0 / 30.0).clamp(1e-3, 0.5);
         self.last_t = Some(now);
-        let tip_w = cfg.pointer.anchor.tip_weight();
+        let tip_w = cfg.pointer.anchor;
 
         // 1-2. Left/right identity and hand registration.
         let mut events: Vec<(u64, GestureEvent)> = Vec::new();
@@ -362,6 +417,7 @@ impl Controller {
         if self.owner != prev_owner && prev_owner.is_some() {
             // Glide from the old cursor position instead of jumping to the new hand.
             self.filter.reset();
+            self.steady.reset();
             self.rel_prev = None;
             if let (Some(last), Some(t)) = (self.last_out, self.owner.and_then(|o| tracks.iter().find(|t| t.id == o))) {
                 let m = self.map_to_screen(shared, cfg, anchor(t, w, h, tip_w));
@@ -489,9 +545,10 @@ impl Controller {
             let scrolling = scrolling_track == Some(t.id);
             // Index curled (fist, thumbs-up, ...) = "lift the mouse": hold still.
             let clutched = cfg.pointer.require_index && !hc.engine.index_up() && self.drag_track.is_none();
-            // Hold the cursor still while a click gesture is closing.
+            // Hold the cursor still while a click gesture is closing, and while
+            // the hand changes shape (that shifts the whole hand a little).
             let engaged = cfg.pointer.pinch_damping
-                && self.hands.values().any(|hc| hc.engine.pinch_engaged(&cfg.gestures));
+                && self.hands.values().any(|hc| hc.engine.pinch_engaged(&cfg.gestures) || hc.engine.settling(now));
             let frozen = scrolling
                 || clutched
                 || (engaged && self.frozen_since.get_or_insert(now).elapsed() < MAX_FREEZE);
@@ -506,7 +563,8 @@ impl Controller {
                     // Both axes use the screen width so movement is isotropic.
                     let (fx, fy) = self.filter.filter(a[0] * sw, a[1] * sw, dt);
                     let prev = self.rel_prev.replace((fx, fy));
-                    if let (Some((px0, py0)), false, true) = (prev, frozen, output_enabled) {
+                    let held = self.steady.hold((fx, fy), cfg.pointer.steady_radius * sw, dt, now);
+                    if let (Some((px0, py0)), false, false, true) = (prev, frozen, held, output_enabled) {
                         let (mut dx, mut dy) = (fx - px0, fy - py0);
                         // Speed-dependent gain: slow = precise, fast = travels far.
                         let v = (dx * dx + dy * dy).sqrt() / sw / dt; // frame widths per second
@@ -535,7 +593,10 @@ impl Controller {
                     self.rel_prev = None;
                     let (mx, my) = self.map_to_screen(shared, cfg, a);
                     let (fx, fy) = self.filter.filter(mx, my, dt);
-                    if frozen {
+                    let r = cfg.pointer.region;
+                    let px_per_frame = sw * cfg.pointer.sensitivity.max(0.1) / (r.x1 - r.x0).max(0.05);
+                    let held = self.steady.hold((fx, fy), cfg.pointer.steady_radius * px_per_frame, dt, now);
+                    if frozen || held {
                         // Track how far the hand drifted so we can glide back afterwards.
                         if let Some(last) = self.last_out {
                             self.offset = (last.0 - fx, last.1 - fy);
@@ -578,6 +639,7 @@ impl Controller {
         } else if !self.idle_sent {
             self.input.send(InputCmd::Idle);
             self.filter.reset();
+            self.steady.reset();
             self.last_out = None;
             self.rel_prev = None;
             self.offset = (0.0, 0.0);

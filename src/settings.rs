@@ -361,7 +361,7 @@ fn mapping_grid(ctx: &Rc<Ctx>, side: Side) -> gtk::Box {
 fn page_gestures(ctx: &Rc<Ctx>) -> gtk::ScrolledWindow {
     let mut p = Page::new();
     p.section("Finger mapping");
-    p.note("The cursor follows the index finger of the hand that owns the pointer. Gestures are either pinches (thumb meets a fingertip), the thumb press (point, then press the thumb in), or finger poses (which fingers are up). A tap fires on a short gesture (immediately if no hold action is set); a hold fires after the hold time. Continuous actions (drag, scroll, left button) last until you release.");
+    p.note("The hand that owns the pointer moves the cursor while its index finger is out. Gestures are either pinches (thumb meets a fingertip), the thumb press (point, then press the thumb in), or finger poses (which fingers are up). A tap fires on a short gesture (immediately if no hold action is set); a hold fires after the hold time. Continuous actions (drag, scroll, left button) last until you release.");
     let nb = gtk::Notebook::new();
     for side in [Side::Left, Side::Right] {
         nb.append_page(&mapping_grid(ctx, side), Some(&gtk::Label::new(Some(&format!("{} hand", side.name())))));
@@ -419,18 +419,20 @@ fn page_pointer(ctx: &Rc<Ctx>) -> gtk::ScrolledWindow {
     p.add("Sensitivity", &spin(ctx, 0.2, 5.0, 0.05, 2, |c| c.pointer.sensitivity as f64, |c, v| c.pointer.sensitivity = v as f32), "Higher = less hand travel to cross the screen.");
     p.add(
         "Pointer follows",
-        &dropdown(ctx, &["Index knuckle + fingertip blend (steady)", "Index knuckle only (steadiest)", "Index fingertip (most direct)"], |c| match c.pointer.anchor {
-            Anchor::Blend => 0,
-            Anchor::Knuckle => 1,
-            Anchor::Fingertip => 2,
+        &dropdown(ctx, &["Palm centre (steadiest, recommended)", "Index knuckle + fingertip blend", "Index knuckle only", "Index fingertip (most direct, shakiest)"], |c| match c.pointer.anchor {
+            Anchor::Palm => 0,
+            Anchor::Blend => 1,
+            Anchor::Knuckle => 2,
+            Anchor::Fingertip => 3,
         }, |c, v| {
             c.pointer.anchor = match v {
-                1 => Anchor::Knuckle,
-                2 => Anchor::Fingertip,
-                _ => Anchor::Blend,
+                1 => Anchor::Blend,
+                2 => Anchor::Knuckle,
+                3 => Anchor::Fingertip,
+                _ => Anchor::Palm,
             }
         }),
-        "The fingertip moves when you pinch; the knuckle barely does, so clicks don't drag the cursor.",
+        "Palm centre: move your whole hand to steer. Pressing the thumb or pinching doesn't move the cursor.",
     );
     p.add(
         "Filter",
@@ -447,8 +449,13 @@ fn page_pointer(ctx: &Rc<Ctx>) -> gtk::ScrolledWindow {
     p.add("Frame interpolation (ms)", &spin(ctx, 1.0, 100.0, 1.0, 0, |c| c.pointer.interpolation_ms as f64, |c, v| c.pointer.interpolation_ms = v as u32), "Smooths the cursor between camera frames.");
 
     p.section("Clicking precision");
-    p.add("Click lands where the cursor was (ms before pinch)", &spin(ctx, 0.0, 400.0, 10.0, 0, |c| c.pointer.click_rewind_ms as f64, |c, v| c.pointer.click_rewind_ms = v as u32), "Compensates for the fingertip moving as you pinch.");
-    p.add("Hold the cursor still while pinching", &switch(ctx, |c| c.pointer.pinch_damping, |c, v| c.pointer.pinch_damping = v), "The cursor freezes as a pinch closes and glides back smoothly afterwards.");
+    p.add(
+        "Hold-still lock",
+        &spin(ctx, 0.0, 3.0, 0.1, 1, |c| (c.pointer.steady_radius * 100.0) as f64, |c, v| c.pointer.steady_radius = v as f32 / 100.0),
+        "When your hand rests, the cursor locks in place until you move more than this (% of the camera width). Raise it if the cursor still shakes; 0 = off.",
+    );
+    p.add("Click lands where the cursor was (ms before pinch)", &spin(ctx, 0.0, 400.0, 10.0, 0, |c| c.pointer.click_rewind_ms as f64, |c, v| c.pointer.click_rewind_ms = v as u32), "Compensates for the hand moving while a click gesture forms.");
+    p.add("Hold the cursor still while a click forms", &switch(ctx, |c| c.pointer.pinch_damping, |c, v| c.pointer.pinch_damping = v), "The cursor freezes while a pinch closes, the thumb presses in, or the hand changes shape.");
 
     p.section("Hands");
     p.add(

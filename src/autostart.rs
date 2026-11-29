@@ -37,8 +37,17 @@ Environment=RUST_LOG=airmouse=info
 [Install]
 WantedBy=default.target
 ",
-        readme = concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"),
+        readme = readme_for(exe),
     )
+}
+
+/// The README installed next to the binary (`<prefix>/share/airmouse/README.md`).
+fn readme_for(exe: &str) -> String {
+    std::path::Path::new(exe)
+        .parent()
+        .and_then(|bin| bin.parent())
+        .map(|prefix| prefix.join("share/airmouse/README.md").to_string_lossy().to_string())
+        .unwrap_or_default()
 }
 
 fn systemctl(args: &[&str]) -> Result<String> {

@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 description = "Camera-based hand-gesture mouse controller for Linux (GTK4)"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/Gymnott1/airmouse"
+readme = "README.md"
+keywords = ["gesture", "mouse", "hand-tracking", "accessibility", "webcam"]
+categories = ["accessibility", "gui"]
 
 [dependencies]
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
